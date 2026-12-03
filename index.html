@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lab Pengeluaran (Sengaja Rentan)</title>
+<style>
+:root{--bg:#f5f6fa;--card:#fff;--tx:#1d2330;--mut:#6b7385;--bd:#e2e5ee;--pri:#3b6cf6;--dng:#d6334a;--ok:#1f9d63;--warn:#fff4d6;--warntx:#7a5b00;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12151c;--card:#1b202b;--tx:#e8ebf3;--mut:#98a1b5;--bd:#2c3342;--pri:#6f93ff;--dng:#ff6b81;--ok:#4fd39a;--warn:#3a2f10;--warntx:#ffd778;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12151c;--card:#1b202b;--tx:#e8ebf3;--mut:#98a1b5;--bd:#2c3342;--pri:#6f93ff;--dng:#ff6b81;--ok:#4fd39a;--warn:#3a2f10;--warntx:#ffd778;color-scheme:dark}
+html,body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px}
+.wrap{max-width:900px;margin:0 auto;padding:14px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:12px}
+h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:0 0 10px}
+.mut{color:var(--mut);font-size:13px}
+input,select,button{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--bg);color:var(--tx);box-sizing:border-box}
+input,select{width:100%}
+button{background:var(--pri);color:#fff;border:0;cursor:pointer;font-weight:600}
+button.sec{background:transparent;color:var(--tx);border:1px solid var(--bd)}
+button.dng{background:var(--dng)}
+.row{display:grid;gap:8px;grid-template-columns:1fr 1fr}
+.row3{display:grid;gap:8px;grid-template-columns:repeat(3,1fr)}
+.stat b{display:block;font-size:18px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:12px}
+.tbl{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--bd);white-space:nowrap}
+.bar{height:8px;background:var(--pri);border-radius:4px}
+.err{color:var(--dng);font-size:13px;min-height:18px}
+.warn{background:var(--warn);color:var(--warntx);border-radius:10px;padding:10px;font-size:13px;margin-bottom:12px}
+code{background:var(--bg);padding:1px 5px;border-radius:5px;font-size:12px;word-break:break-all}
+pre{background:var(--bg);padding:8px;border-radius:8px;overflow-x:auto;font-size:12px;margin:6px 0}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;background:var(--bg);border:1px solid var(--bd)}
+details li{margin-bottom:6px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="warn">⚠️ Aplikasi latihan keamanan yang <b>sengaja rentan</b>. Jalankan hanya untuk belajar, jangan dipakai untuk data asli atau di-deploy ke produksi.</div>
+  <div id="app"></div>
+  <details class="card" id="lab">
+    <summary><b>Catatan lab: daftar celah &amp; cara mencoba</b></summary>
+    <ol>
+      <li><b>SQL Injection (simulasi) di login.</b> Coba username <code>admin'--</code> dengan password apa saja, atau password <code>' OR '1'='1</code>.</li>
+      <li><b>Kredensial lemah &amp; plaintext.</b> Password disimpan polos dan terlihat di dashboard admin. Akun: <code>admin/admin123</code>, <code>budi/budi123</code>, <code>sari/sari123</code>.</li>
+      <li><b>Token bisa dipalsukan.</b> Sesi hanyalah <code>base64(JSON)</code> di localStorage dan role dipercaya dari klien. Ubah <code>"role":"member"</code> menjadi <code>"admin"</code>, lalu buka <code>#admin</code>.</li>
+      <li><b>Akses kontrol hanya di sisi klien.</b> Menu admin disembunyikan, bukan diamankan.</li>
+      <li><b>IDOR.</b> Di dashboard member, isi “Lihat detail by ID” dengan ID pengeluaran milik user lain (mis. 1 sampai 6). Tidak ada cek kepemilikan, termasuk saat hapus.</li>
+      <li><b>Stored XSS.</b> Deskripsi pengeluaran dirender dengan <code>innerHTML</code> tanpa sanitasi. Coba <code>&lt;img src=x onerror=alert(1)&gt;</code>.</li>
+      <li><b>Tanpa rate limit / lockout</b> pada login, sehingga brute force bebas.</li>
+      <li><b>Kebocoran informasi.</b> Query SQL ditampilkan saat login (mode debug).</li>
+    </ol>
+    <button class="sec" onclick="resetDB()">Reset data lab</button>
+  </details>
+</div>
+<script>
+var mem = {};
+function dbGet(k, d){
+  if (k in mem) return mem[k];
+  try { var v = localStorage.getItem(k); if (v) { mem[k] = JSON.parse(v); return mem[k]; } } catch(e){}
+  return d;
+}
+function dbSet(k, v){ mem[k] = v; try { localStorage.setItem(k, JSON.stringify(v)); } catch(e){} }
+function seed(){
+  if (!dbGet('users')) {
+    dbSet('users', [
+      {id:1, username:'admin', password:'admin123', role:'admin'},
+      {id:2, username:'budi', password:'budi123', role:'member'},
+      {id:3, username:'sari', password:'sari123', role:'member'}
+    ]);
+    dbSet('expenses', [
+      {id:1, uid:2, desc:'Makan siang', amount:35000, cat:'Makanan', date:'2026-11-28'},
+      {id:2, uid:2, desc:'Bensin', amount:50000, cat:'Transport', date:'2026-11-29'},
+      {id:3, uid:2, desc:'Langganan streaming', amount:65000, cat:'Hiburan', date:'2026-12-01'},
+      {id:4, uid:3, desc:'Belanja bulanan', amount:450000, cat:'Kebutuhan', date:'2026-11-30'},
+      {id:5, uid:3, desc:'Ojek online', amount:28000, cat:'Transport', date:'2026-12-02'},
+      {id:6, uid:3, desc:'Kopi', amount:25000, cat:'Makanan', date:'2026-12-02'}
+    ]);
+  }
+}
+function resetDB(){ try { localStorage.clear(); } catch(e){} mem = {}; seed(); logout(); }
+var CATS = ['Makanan','Transport','Hiburan','Kebutuhan','Lainnya'];
+var rp = function(n){ return 'Rp ' + Number(n).toLocaleString('id-ID'); };
+var $ = function(s){ return document.querySelector(s); };
+var lastQuery = '';
+
+/* ---- Auth (sengaja lemah) ---- */
+function fakeSql(u, p){
+  var q = "SELECT * FROM users WHERE username='" + u + "' AND password='" + p + "'";
+  lastQuery = q;
+  var users = dbGet('users', []);
+  if (/'\s*or\s/i.test(u) || /'\s*or\s/i.test(p)) return users[0];
+  if (/'\s*(--|#)/.test(u)) { var name = u.split("'")[0]; return users.find(function(x){ return x.username === name; }); }
+  return users.find(function(x){ return x.username === u && x.password === p; });
+}
+function login(){
+  var row = fakeSql($('#u').value, $('#p').value);
+  if (!row) { $('#err').textContent = 'Login gagal. Query: ' + lastQuery; return; }
+  var token = btoa(JSON.stringify({id: row.id, name: row.username, role: row.role}));
+  dbSet('token', token);
+  location.hash = row.role === 'admin' ? 'admin' : 'dashboard';
+  render();
+}
+function logout(){ try { localStorage.removeItem('token'); } catch(e){} delete mem.token; location.hash = 'login'; render(); }
+function session(){
+  var t = dbGet('token'); if (!t) return null;
+  try { return JSON.parse(atob(t)); } catch(e){ return null; }
+}
+
+/* ---- Data ---- */
+function addExpense(){
+  var s = session(); if (!s) return;
+  var d = $('#d').value, a = parseInt($('#a').value, 10);
+  if (!d || !a) { $('#ferr').textContent = 'Isi deskripsi dan jumlah.'; return; }
+  var ex = dbGet('expenses', []);
+  var id = ex.reduce(function(m, x){ return Math.max(m, x.id); }, 0) + 1;
+  ex.push({id: id, uid: s.id, desc: d, amount: a, cat: $('#c').value, date: $('#dt').value});
+  dbSet('expenses', ex); render();
+}
+function delExpense(id){ /* tidak cek kepemilikan (IDOR) */
+  dbSet('expenses', dbGet('expenses', []).filter(function(x){ return x.id !== id; })); render();
+}
+function showDetail(){
+  var id = parseInt($('#did').value, 10);
+  var e = dbGet('expenses', []).find(function(x){ return x.id === id; }); /* tanpa cek uid */
+  $('#detail').innerHTML = e ? '<pre>' + JSON.stringify(e, null, 2) + '</pre>' : '<span class="mut">Tidak ditemukan.</span>';
+}
+function setRole(id, role){
+  dbSet('users', dbGet('users', []).map(function(u){ if (u.id === id) u.role = role; return u; })); render();
+}
+function delUser(id){
+  dbSet('users', dbGet('users', []).filter(function(u){ return u.id !== id; }));
+  dbSet('expenses', dbGet('expenses', []).filter(function(x){ return x.uid !== id; })); render();
+}
+
+/* ---- Views ---- */
+function loginView(){
+  return '<div class="card" style="max-width:380px;margin:30px auto"><h1>Masuk</h1><p class="mut">Catat pengeluaranmu dengan mudah.</p>' +
+    '<div style="display:grid;gap:8px"><input id="u" placeholder="Username" autocomplete="off"><input id="p" type="password" placeholder="Password">' +
+    '<button onclick="login()">Masuk</button><div class="err" id="err"></div></div>' +
+    '<p class="mut">Demo: budi / budi123 (member), admin / admin123 (admin)</p></div>';
+}
+function memberView(s){
+  var all = dbGet('expenses', []), mine = all.filter(function(x){ return x.uid === s.id; });
+  var f = ($('#flt') || {}).value || '';
+  var list = mine.filter(function(x){ return !f || x.cat === f; }).sort(function(a, b){ return b.date < a.date ? -1 : 1; });
+  var total = mine.reduce(function(t, x){ return t + x.amount; }, 0);
+  var month = new Date().toISOString().slice(0, 7);
+  var tm = mine.filter(function(x){ return x.date.slice(0, 7) === month; }).reduce(function(t, x){ return t + x.amount; }, 0);
+  var by = {}; mine.forEach(function(x){ by[x.cat] = (by[x.cat] || 0) + x.amount; });
+  var max = Math.max.apply(null, Object.values(by).concat([1]));
+  var bars = Object.keys(by).map(function(k){
+    return '<div style="margin-bottom:8px"><div class="mut">' + k + ' · ' + rp(by[k]) + '</div><div class="bar" style="width:' + Math.round(by[k] / max * 100) + '%"></div></div>';
+  }).join('') || '<span class="mut">Belum ada data.</span>';
+  var rows = list.map(function(x){
+    return '<tr><td>' + x.id + '</td><td>' + x.date + '</td><td>' + x.desc + '</td><td><span class="tag">' + x.cat + '</span></td><td>' + rp(x.amount) +
+      '</td><td><button class="dng" onclick="delExpense(' + x.id + ')">Hapus</button></td></tr>';
+  }).join('') || '<tr><td colspan="6" class="mut">Kosong.</td></tr>';
+  var opts = CATS.map(function(c){ return '<option>' + c + '</option>'; }).join('');
+  return '<div class="top"><div><h1>Halo, ' + s.name + '</h1><span class="mut">Dashboard member</span></div><div>' +
+    (s.role === 'admin' ? '<button class="sec" onclick="location.hash=\'admin\';render()">Admin</button> ' : '') +
+    '<button class="sec" onclick="logout()">Keluar</button></div></div>' +
+    '<div class="row3"><div class="card stat"><span class="mut">Total</span><b>' + rp(total) + '</b></div><div class="card stat"><span class="mut">Bulan ini</span><b>' + rp(tm) + '</b></div><div class="card stat"><span class="mut">Transaksi</span><b>' + mine.length + '</b></div></div>' +
+    '<div class="card"><h2>Tambah pengeluaran</h2><div style="display:grid;gap:8px"><input id="d" placeholder="Deskripsi"><div class="row"><input id="a" type="number" placeholder="Jumlah (Rp)"><select id="c">' + opts + '</select></div>' +
+    '<input id="dt" type="date" value="' + new Date().toISOString().slice(0, 10) + '"><button onclick="addExpense()">Simpan</button><div class="err" id="ferr"></div></div></div>' +
+    '<div class="card"><h2>Per kategori</h2>' + bars + '</div>' +
+    '<div class="card"><h2>Riwayat</h2><select id="flt" onchange="render()" style="margin-bottom:8px"><option value="">Semua kategori</option>' + opts + '</select><div class="tbl"><table><tr><th>ID</th><th>Tanggal</th><th>Deskripsi</th><th>Kategori</th><th>Jumlah</th><th></th></tr>' + rows + '</table></div></div>' +
+    '<div class="card"><h2>Lihat detail by ID</h2><div class="row"><input id="did" type="number" placeholder="ID pengeluaran"><button onclick="showDetail()">Lihat</button></div><div id="detail"></div></div>';
+}
+function adminView(s){
+  var users = dbGet('users', []), ex = dbGet('expenses', []);
+  var total = ex.reduce(function(t, x){ return t + x.amount; }, 0);
+  var name = function(id){ var u = users.find(function(x){ return x.id === id; }); return u ? u.username : '?'; };
+  var ur = users.map(function(u){
+    return '<tr><td>' + u.id + '</td><td>' + u.username + '</td><td>' + u.password + '</td><td><select onchange="setRole(' + u.id + ',this.value)"><option' + (u.role === 'member' ? ' selected' : '') + '>member</option><option' + (u.role === 'admin' ? ' selected' : '') + '>admin</option></select></td><td><button class="dng" onclick="delUser(' + u.id + ')">Hapus</button></td></tr>';
+  }).join('');
+  var er = ex.map(function(x){
+    return '<tr><td>' + x.id + '</td><td>' + name(x.uid) + '</td><td>' + x.date + '</td><td>' + x.desc + '</td><td>' + rp(x.amount) + '</td></tr>';
+  }).join('');
+  return '<div class="top"><div><h1>Dashboard Admin</h1><span class="mut">Masuk sebagai ' + s.name + '</span></div><div><button class="sec" onclick="location.hash=\'dashboard\';render()">Member</button> <button class="sec" onclick="logout()">Keluar</button></div></div>' +
+    '<div class="row3"><div class="card stat"><span class="mut">User</span><b>' + users.length + '</b></div><div class="card stat"><span class="mut">Transaksi</span><b>' + ex.length + '</b></div><div class="card stat"><span class="mut">Total semua</span><b>' + rp(total) + '</b></div></div>' +
+    '<div class="card"><h2>Kelola user</h2><div class="tbl"><table><tr><th>ID</th><th>Username</th><th>Password</th><th>Role</th><th></th></tr>' + ur + '</table></div></div>' +
+    '<div class="card"><h2>Semua pengeluaran</h2><div class="tbl"><table><tr><th>ID</th><th>Pemilik</th><th>Tanggal</th><th>Deskripsi</th><th>Jumlah</th></tr>' + er + '</table></div></div>';
+}
+function render(){
+  var s = session(), h = (location.hash || '#login').slice(1), el = $('#app');
+  if (!s) { el.innerHTML = loginView(); return; }
+  if (h === 'admin' && s.role === 'admin') el.innerHTML = adminView(s); /* cek role dari token klien */
+  else el.innerHTML = memberView(s);
+}
+window.addEventListener('hashchange', render);
+seed(); render();
+</script>
+</body>
+</html>
